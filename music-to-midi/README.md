@@ -111,6 +111,26 @@ Para cada stem (e para o MIDI consolidado), o pipeline grava em `analysis/`:
 O roteamento de engine e os presets por instrumento vêm do projeto irmão
 [`stem-to-midi`](../stem-to-midi/) (mesmo dispatcher e `STEM_PRESETS`).
 
+## Song Workbench: separar, transcrever e exportar sob medida
+
+[Abrir no Colab](https://colab.research.google.com/github/guitorte/audio/blob/main/music-to-midi/notebooks/Song_Workbench.ipynb) · `notebooks/Song_Workbench.ipynb` + `modules/workbench.py`
+
+Uma música, uma pasta de projeto, três listas de marcar. Junta o que antes pedia o bake-off, o Vocal Lab e a montagem REMI numa mesma sessão:
+
+| Célula | Marque | Engines |
+|---|---|---|
+| 4 · Separar | voz + instrumental · instrumentos · voz principal × backing · remover reverb · remover ruído | Mel-RoFormer Big Beta 5e ou BS-RoFormer (voz), Mel-RoFormer Karaoke, de-reverb anvuew, denoise aufr33, BS-RoFormer SW ou htdemucs_6s (instrumentos) |
+| 5 · Transcrever | voz, baixo, guitarra, piano, bateria, outros (qualquer combinação) | GAME (voz), Basic Pitch, ADT_STR ou ADTOF |
+| 6 · Exportar | — | `remi`: MIDI montado + MIDI-TEXT v2 inteiro, instrumental e por parte |
+
+Cada lista tem um **atalho** no topo (*todas*, *todas menos a voz*, *só baixo*…); as caixas só valem com *marcar abaixo*.
+
+- **Projeto no Drive:** `<pasta de músicas>/workbench/<música>/` com `stems/`, `midi/`, `export/` e `project.json`. Cada etapa pula o que já existe (a menos que `REFAZER`), também numa sessão nova, e faz sozinha um stem que falta.
+- **Instrumentos a partir do instrumental** (padrão): o separador de 6 stems roda na música já sem voz. A opção `mix` grava em outra pasta, para comparar as duas.
+- **Voz e instrumental somam a música** (o instrumental é o resíduo `mix − voz`); o backing é `voz − voz principal`.
+- **A voz para MIDI** é, por padrão, a mais limpa que existir: sem reverb e sem ruído, e a voz principal antes da voz inteira.
+- **Sempre a música inteira**, para os MIDIs baterem com o áudio. Para testar engines num trecho, use o bake-off.
+
 ## Comparar engines (bake-off)
 
 `notebooks/MIDI_Engine_Bakeoff.ipynb` (lógica em `modules/bakeoff.py`) roda
