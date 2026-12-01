@@ -451,12 +451,68 @@ def transcribe(p: Project, parts: list[str], drums: str = "ADT_STR", game_size: 
 
 # --------------------------------------------------------------------------- export
 
+def tempo_mapped(pm, beats, resolution: int = 960):
+    """A copy of ``pm`` whose tempo follows the song: one tempo per bar of 4 detected beats.
+
+    Note times (in seconds) don't move, so the MIDI still lines up with the audio from 0, but
+    every bar line falls on a detected downbeat instead of drifting like a single tempo does
+    (Border Line: 97-103 BPM from bar to bar, almost 1 s off by the end at a fixed 99.4).
+    When the first downbeat comes a beat or more after 0, the time before it is one pickup bar,
+    so the song's first bar is bar 2 in a DAW. After the last detected bar (e.g. a free-time outro) the last bar length continues.
+    Pitch bends are dropped (Basic Pitch's +1/3 semitone, see ``remi.assemble``).
+    Returns None when there are too few beats for a map.
+    """
+    import pretty_midi
+    bars = [float(t) for t in np.asarray(beats, dtype=float)[::4]]
+    if len(bars) < 2:
+        return None
+    b = ([0.0] + bars) if _has_pickup(bars) else ([0.0] + bars[1:])
+    step = b[-1] - b[-2]
+    end = pm.get_end_time() + 1.0
+    while b[-1] < end:
+        b.append(b[-1] + step)
+    out = pretty_midi.PrettyMIDI(resolution=resolution)
+    out.instruments = copy.deepcopy(pm.instruments)
+    for inst in out.instruments:
+        inst.pitch_bends = []
+    out.time_signature_changes = [pretty_midi.TimeSignature(4, 4, 0.0)]
+    per_bar = 4 * resolution
+    out._tick_scales = [(k * per_bar, (b[k + 1] - b[k]) / per_bar) for k in range(len(b) - 1)]
+    out._update_tick_to_time(len(b) * per_bar)
+    return out
+
+
+def _has_pickup(bars) -> bool:
+    """A pickup bar only when the first downbeat comes at least a beat after 0 (shorter: part of bar 1)."""
+    return len(bars) >= 2 and bars[0] >= (bars[1] - bars[0]) / 4
+
+
+def _extend_grid(structure: dict, end_s: float) -> None:
+    """Continue the 16th grid past the last detected beat, so notes in a beatless outro get
+    real bar/position numbers instead of all sharing the grid's last point."""
+    grid = np.asarray(structure.get("grid", []), dtype=float)
+    if len(grid) < 2 or grid[-1] >= end_s:
+        return
+    step = float(np.median(np.diff(grid[-16:])))
+    if step <= 0:
+        return
+    extra = grid[-1] + step * np.arange(1, int((end_s - grid[-1]) / step) + 2)
+    structure["grid"] = np.concatenate([grid, extra])
+
+
+def _write_midi(pm, structure: dict, path: Path) -> Path:
+    tm = tempo_mapped(pm, structure.get("beats", []))
+    (tm or pm).write(str(path))
+    return path
+
+
 def export(p: Project, velocity_boost: float = 1.35, per_part: bool = True) -> dict[str, Path]:
     """Assemble the current MIDIs and write MIDI-TEXT v2, with structure from the song's audio.
 
     Writes ``<song>.mid`` + ``<song>.remi.txt``, the ``_instrumental`` pair when there is a vocal
-    and something else, and ``<song>__<part>.remi.txt`` per part. Export files are derived, so they
-    are always rewritten from the current MIDIs.
+    and something else, and with ``per_part`` a ``<song>__<part>.mid`` and ``.remi.txt`` per part.
+    Every MIDI is in tune and follows the song's tempo bar by bar (``tempo_mapped``). Export files
+    are derived, so they are always rewritten from the current MIDIs.
     """
     chosen = {}
     for part in PARTS:
@@ -477,23 +533,23 @@ def export(p: Project, velocity_boost: float = 1.35, per_part: bool = True) -> d
         pm = R.assemble(chosen, tempo)
     if structure["tempo"] <= 0:   # no beats found (e.g. a rubato intro): the text needs a usable tempo
         structure["tempo"] = tempo
+    _extend_grid(structure, pm.get_end_time())
     p.export.mkdir(parents=True, exist_ok=True)
     out: dict[str, Path] = {}
     play = R.playback_mix(pm, velocity_boost)
-    out["mid"] = p.export / f"{p.name}.mid"
-    play.write(str(out["mid"]))
+    out["mid"] = _write_midi(play, structure, p.export / f"{p.name}.mid")
     out["remi"] = R.midi_to_remi_text(pm, structure, p.export / f"{p.name}.remi.txt")
     R.check_round_trip(pm, out["remi"])
     if "vocals" in chosen and len(chosen) > 1:
-        out["instrumental_mid"] = p.export / f"{p.name}_instrumental.mid"
-        R.without_vocals(play).write(str(out["instrumental_mid"]))
+        out["instrumental_mid"] = _write_midi(R.without_vocals(play), structure,
+                                              p.export / f"{p.name}_instrumental.mid")
         out["instrumental_remi"] = R.midi_to_remi_text(pm, structure, p.export / f"{p.name}_instrumental.remi.txt",
                                                        drop_vocals=True)
         R.check_round_trip(pm, out["instrumental_remi"], drop_vocals=True)
     if per_part and len(chosen) > 1:
         for inst in pm.instruments:
             if not inst.notes:   # e.g. no piano in the song: Basic Pitch found nothing to write
-                print(f"   ({PT.get(inst.name, inst.name)}: nenhuma nota, sem texto próprio)")
+                print(f"   ({PT.get(inst.name, inst.name)}: nenhuma nota, sem arquivos próprios)")
                 continue
             one = copy.deepcopy(pm)
             one.instruments = [copy.deepcopy(inst)]
@@ -501,8 +557,17 @@ def export(p: Project, velocity_boost: float = 1.35, per_part: bool = True) -> d
             R.midi_to_remi_text(one, structure, path)
             R.check_round_trip(one, path)
             out[f"remi_{inst.name}"] = path
+            # The part's own notes and velocities (not the playback mix), for editing in a DAW.
+            out[f"mid_{inst.name}"] = _write_midi(one, structure, p.export / f"{p.name}__{inst.name}.mid")
+    downbeats = np.asarray(structure.get("beats", []), dtype=float)[::4]
+    if len(downbeats) >= 2:
+        how = f"um tempo por compasso ({len(downbeats)} compassos detectados)"
+        if _has_pickup(list(downbeats)):
+            how += f"; o primeiro tempo forte ({downbeats[0]:.2f} s) cai no compasso 2 da DAW"
+    else:
+        how = f"{tempo:.2f} BPM fixo (poucos tempos detectados para um mapa)"
     print(f"\nEstrutura tirada do {src}: {structure['key']}, {structure['tempo']:.2f} BPM, "
-          f"{len(structure['chords'])} acordes. Tempo do MIDI: {tempo:.2f} BPM.")
+          f"{len(structure['chords'])} acordes.\nTempo dos MIDIs: {how}.")
     print(f"📁 {p.export}")
     for path in out.values():
         print(f"   • {path.name}")

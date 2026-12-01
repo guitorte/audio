@@ -129,6 +129,7 @@ Cada lista tem um **atalho** no topo (*todas*, *todas menos a voz*, *só baixo*�
 - **Instrumentos a partir do instrumental** (padrão): o separador de 6 stems roda na música já sem voz. A opção `mix` grava em outra pasta, para comparar as duas.
 - **Voz e instrumental somam a música** (o instrumental é o resíduo `mix − voz`); o backing é `voz − voz principal`.
 - **A voz para MIDI** é, por padrão, a mais limpa que existir: sem reverb e sem ruído, e a voz principal antes da voz inteira.
+- **MIDIs afinados e no tempo da música:** a exportação tira o *pitch bend* de +1/3 de semitom do Basic Pitch e grava um tempo por compasso, tirado dos tempos detectados no áudio, então as barras de compasso da DAW caem nos tempos fortes da música (com um tempo fixo, numa banda de verdade, a grade escorrega quase um segundo até o fim). Há um `.mid` para a música inteira, para o instrumental e para cada parte.
 - **Sempre a música inteira**, para os MIDIs baterem com o áudio. Para testar engines num trecho, use o bake-off.
 
 ## Comparar engines (bake-off)
