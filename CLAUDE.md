@@ -6,7 +6,7 @@ Personal music/audio toolbox. Most of it is **Google Colab notebooks backed by s
 
 | Path | What it is |
 |---|---|
-| `music-to-midi/` | Main song → stems (Demucs) → multi-track MIDI workflow. `modules/` package, `run.py` CLI, `notebooks/Song_to_Stems_to_MIDI.ipynb`. `modules/bakeoff.py` + `notebooks/MIDI_Engine_Bakeoff.ipynb` compare alternative engines on one excerpt (see its section below). `modules/remi.py` + `notebooks/Assemble_MIDI_to_REMI.ipynb` merge per-stem MIDIs and write MIDI-TEXT v2 |
+| `music-to-midi/` | Main song → stems (Demucs) → multi-track MIDI workflow. `modules/` package, `run.py` CLI, `notebooks/Song_to_Stems_to_MIDI.ipynb`. `modules/bakeoff.py` + `notebooks/MIDI_Engine_Bakeoff.ipynb` compare alternative engines on one excerpt (see its section below). `modules/remi.py` + `notebooks/Assemble_MIDI_to_REMI.ipynb` merge per-stem MIDIs and write MIDI-TEXT v2. `modules/workbench.py` + `notebooks/Song_Workbench.ipynb` run any subset of those steps on one song (see its section below) |
 | `stem-to-midi/` | Earlier single-stem → MIDI project (Basic Pitch, ADTOF drums), now folded into `music-to-midi/` |
 | `audio-restoration-pipeline/` | DSP restoration and mastering (spectral gating, EQ, harmonic "frequency restoration", LUFS) with `modules/` and several notebook versions |
 | `neural-upscaler/` | Neural restoration of songs in a Google Drive folder. See its section below |
@@ -102,6 +102,17 @@ Invariants to keep:
 - **Smoothers start settled** (`dsp.env` takes its initial state from the first sample). Starting from zero faded the file in and looked like 33 dB of limiting.
 - **audio-separator outputs 44.1 kHz.** Resample before mixing with 48 kHz sources.
 - `master.py` with the same input is deterministic, and `drums.py --seed` fixes the humanizer's random offsets. The repo scripts reproduced the delivered raio-x master to −90 dB (24-bit rounding).
+
+## music-to-midi workbench
+
+`modules/workbench.py` is the everyday notebook: one song, one Drive project (`<songs folder>/workbench/<song>/`), three checklists (separate / transcribe / export). It reuses `bakeoff`'s engines and true-level trick, the Vocal Lab's vocal, karaoke, de-reverb and denoise model files, and `remi`'s assembly and MIDI-TEXT v2.
+
+- **Nothing is computed twice.** Stems (24-bit FLAC/WAV), MIDIs and `project.json` live on Drive. Each step skips files that exist unless `overwrite`, and makes a missing prerequisite itself (transcribing the bass on a fresh project separates vocal → instrumental → instruments first).
+- **Chain:** vocal model on the mix; `instrumental = mix − vocals`; karaoke on the vocal with `backing = vocals − lead`; de-reverb then denoise on the lead (or the vocal), named `<base>_dry`, `<base>_dry_clean`; the 6-stem model on the instrumental (default) or the mix, in `instruments__<sep>__from-<source>/` so both can coexist. A stem group that would clip in 24-bit gets one shared gain cut.
+- **Current MIDI per part** is recorded in `project.json` (`midi/<part>__<engine>__<source>.mid`); the export uses it and is always rewritten. `vocal_for("a mais limpa")` picks `_dry_clean` > `_clean` > `_dry` > raw, lead before vocals at each stage. ADT_STR falls back to ADTOF if its venv can't be built.
+- **Quick picks:** `SEPARATE_PRESETS` / `TRANSCRIBE_PRESETS` must list exactly the labels of the notebook's dropdowns; the boxes count only with "marcar abaixo".
+- **Whole song only**, so the export's structure (from the song's audio) lines up. If the beat tracker finds no tempo, the export uses the hi-hat hint or 120 BPM instead of 0.
+- Verified Dec 2026 in the CPU sandbox: logic and notebook cells with fake engines; the real separator models, Basic Pitch, ADTOF and GAME on a 15 s clip. Not yet on a Colab GPU, and ADT_STR not run.
 
 ## Dependency pitfalls (already solved; don't regress)
 
