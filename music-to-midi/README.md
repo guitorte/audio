@@ -113,7 +113,7 @@ O roteamento de engine e os presets por instrumento vêm do projeto irmão
 
 ## Song Workbench: separar, transcrever e exportar sob medida
 
-[Abrir no Colab](https://colab.research.google.com/github/guitorte/audio/blob/claude/song-workbench/music-to-midi/notebooks/Song_Workbench.ipynb) · `notebooks/Song_Workbench.ipynb` + `modules/workbench.py`
+[Abrir no Colab](https://colab.research.google.com/github/guitorte/audio/blob/main/music-to-midi/notebooks/Song_Workbench.ipynb) · `notebooks/Song_Workbench.ipynb` + `modules/workbench.py`
 
 Uma música, uma pasta de projeto, três listas de marcar. Junta o que antes pedia o bake-off, o Vocal Lab e a montagem REMI numa mesma sessão:
 
