@@ -12,6 +12,7 @@ MPLBACKEND/PYTHONPATH).
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -100,8 +101,23 @@ class Voices:
     folder: Path                                 # <input>/voices (may be read-only, may not exist)
     out: Path                                    # <output>/voices (writable: trained models, mirror)
     references: list[Path]                       # audio clips for Seed-VC
-    models: dict[str, tuple[Path, Path | None]]  # RVC name -> (.pth, .index)
+    models: dict[str, tuple[Path, Path | None]]  # RVC name -> (.pth, .index); includes saved epochs
     datasets: dict[str, Path]                    # subfolders of recordings for RVC training
+    epochs: dict[str, list[int]] = field(default_factory=dict)  # model -> epochs saved during training
+
+
+def epoch_weights(training_dir: Path) -> list[tuple[int, Path]]:
+    """(epoch, file) for the voice files Applio saved while training, oldest epoch first.
+
+    ``training_dir`` is ``.training/<model>`` (or Applio's ``logs/<model>``);
+    the files are named ``<model>_<epoch>e_<step>s.pth``.
+    """
+    found = []
+    for f in training_dir.glob(f"{training_dir.name}_*e_*s.pth") if training_dir.is_dir() else []:
+        m = re.fullmatch(rf"{re.escape(training_dir.name)}_(\d+)e_(\d+)s", f.stem)
+        if m:
+            found.append((int(m[1]), int(m[2]), f))
+    return [(e, f) for e, _, f in sorted(found)]
 
 
 def scan_voices(folder: Path, out: Path | None = None) -> Voices:
@@ -128,7 +144,25 @@ def scan_voices(folder: Path, out: Path | None = None) -> Voices:
             models[pth.stem] = (pth, idx if idx.exists() else None)
     datasets = {d.name: d for d in sorted(vdir.iterdir())
                 if d.is_dir() and not d.name.startswith(".") and U.list_audio(d)} if vdir.is_dir() else {}
-    return Voices(vdir, odir, refs, models, datasets)
+    # Every epoch saved during training can be picked too ("maria_150e"), in
+    # case the final one is overtrained. Same search order: output last wins.
+    epochs: dict[str, dict[int, Path]] = {}
+    for d in dict.fromkeys([vdir, *attached, odir]):
+        for run in sorted((d / ".training").iterdir()) if (d / ".training").is_dir() else []:
+            for epoch, pth in epoch_weights(run):
+                epochs.setdefault(run.name, {})[epoch] = pth
+    for name, saved in epochs.items():
+        # The index is built once, at the end of training, and fits every epoch.
+        mirrored = saved[max(saved)].with_name(f"{name}.index")
+        idx = models.get(name, (None, None))[1] or (mirrored if mirrored.exists() else None)
+        for epoch, pth in sorted(saved.items()):
+            models.setdefault(pth.stem, (pth, idx))
+    return Voices(vdir, odir, refs, models, datasets, {n: sorted(e) for n, e in epochs.items()})
+
+
+def _epoch_list(epochs: list[int]) -> str:
+    return ", ".join(map(str, epochs)) if len(epochs) <= 6 else \
+        f"{', '.join(map(str, epochs[:3]))}, …, {', '.join(map(str, epochs[-2:]))}"
 
 
 def describe(v: Voices) -> str:
@@ -137,8 +171,16 @@ def describe(v: Voices) -> str:
     lines.append("  Seed-VC reference clips:" if v.references
                  else "  Seed-VC reference clips: none in voices/ (a song number or name from the list above also works)")
     lines += [f"    {i:2d}. {p.name}" for i, p in enumerate(v.references, 1)]
+    is_epoch = re.compile("|".join(rf"{re.escape(n)}_\d+e_\d+s" for n in v.epochs) or r"(?!)").fullmatch
+    main = {n: m for n, m in v.models.items() if not is_epoch(n)}
     lines.append("  RVC models:" if v.models else "  RVC models: none yet")
-    lines += [f"     • {n}" + ("" if idx else "  (no .index)") for n, (_, idx) in v.models.items()]
+    for name in dict.fromkeys([*main, *v.epochs]):
+        if name in main:
+            lines.append(f"     • {name}" + ("" if main[name][1] else "  (no .index)"))
+        if name in v.epochs:
+            e = v.epochs[name]
+            lines.append(f"       {'' if name in main else name + ': '}epochs saved during training: {_epoch_list(e)}"
+                         f"  (an earlier one: MODEL = \"{name}_{e[len(e) // 2]}e\")")
     lines.append("  RVC training sets:" if v.datasets
                  else "  RVC training sets: no voices/ subfolders (pick recordings by number or name from the list above)")
     lines += [f"     • {n}/  ({len(U.list_audio(d))} files)" for n, d in v.datasets.items()]
@@ -441,34 +483,40 @@ class TrainOptions:
     batch_size: int = 8
     sample_rate: int = 40000
 
+    def check(self) -> None:
+        """Applio's own limits, checked before anything is installed or prepared."""
+        problems = [f"{label} must be {rule} (it is {value})" for label, value, ok, rule in (
+            ("EPOCHS", self.epochs, 1 <= self.epochs <= 10_000, "1–10000"),
+            ("SAVE_EVERY", self.save_every, 1 <= self.save_every <= 100, "1–100"),
+            ("BATCH_SIZE", self.batch_size, 1 <= self.batch_size <= 50, "1–50"),
+            ("SAMPLE_RATE", self.sample_rate, self.sample_rate in (32000, 40000, 48000), "32000, 40000 or 48000"),
+        ) if not ok]
+        if problems:
+            raise ValueError("; ".join(problems))
+
 
 class _Mirror:
     """Copy finished checkpoint files to the output folder while Applio trains.
 
     Colab can disconnect and Kaggle sessions end; mirrored checkpoints let the
     next run resume. A file is copied once it has been unchanged for 30 s, so a
-    half-written checkpoint is never mirrored.
+    half-written checkpoint is never mirrored. Nothing is ever deleted from the
+    mirror: every voice file saved during training is kept, so an earlier,
+    less overtrained epoch can still be used.
     """
-    def __init__(self, src: Path, dst: Path, patterns: tuple[str, ...], newest_only: str = ""):
-        self.src, self.dst, self.patterns, self.newest_only = src, dst, patterns, newest_only
+    def __init__(self, src: Path, dst: Path, patterns: tuple[str, ...]):
+        self.src, self.dst, self.patterns = src, dst, patterns
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self._loop, daemon=True)
 
     def sync(self, settle: float = 30.0) -> None:
         self.dst.mkdir(parents=True, exist_ok=True)
-        for pattern in self.patterns + ((self.newest_only,) if self.newest_only else ()):
-            found = sorted(self.src.glob(pattern), key=lambda p: p.stat().st_mtime)
-            if pattern == self.newest_only:
-                found = found[-1:]
-            for f in found:
+        for pattern in self.patterns:
+            for f in sorted(self.src.glob(pattern), key=lambda p: p.stat().st_mtime):
                 mtime, dst = f.stat().st_mtime, self.dst / f.name
                 # copy2 keeps mtime, so an unchanged (or just-restored) file is skipped.
                 if time.time() - mtime > settle and not (dst.exists() and dst.stat().st_mtime == mtime):
                     shutil.copy2(f, dst)
-            if pattern == self.newest_only and found:
-                for old in self.dst.glob(pattern):
-                    if old.name != found[-1].name:
-                        old.unlink()
 
     def _loop(self) -> None:
         while not self.stop.wait(60):
@@ -529,6 +577,7 @@ def train(folder: Path, dataset: str, model_name: str, opts: TrainOptions,
           out: Path | None = None) -> tuple[Path, Path | None]:
     """Train from ``<folder>/voices/<dataset>/`` or files picked from ``folder``;
     publish to ``<out>/voices/`` (default: ``folder``)."""
+    opts.check()
     voices = scan_voices(folder, out)
     model_name, files = training_set(folder, voices, dataset, model_name)
     if opts.isolate_vocals:
@@ -573,15 +622,16 @@ def train(folder: Path, dataset: str, model_name: str, opts: TrainOptions,
         _expect_files(exp / "extracted", "*.npy", "Applio feature extraction")
 
     # 3. Train, mirroring checkpoints to the output folder as they appear.
-    with _Mirror(exp, mirror, ("G_*.pth", "D_*.pth", "config.json", "model_info.json", "*.index"),
-                    newest_only=f"{model_name}_*e_*s.pth"):
+    with _Mirror(exp, mirror, ("G_*.pth", "D_*.pth", "config.json", "model_info.json", "*.index",
+                               f"{model_name}_*e_*s.pth")):
         U.run([python, "core.py", "train", "--model-name", model_name, "--sample-rate", sr,
                "--total-epoch", opts.epochs, "--save-every-epoch", opts.save_every,
                "--batch-size", opts.batch_size, "--save-only-latest", "--gpu", gpu], cwd=APPLIO_DIR, env=env)
 
-    # 4. Publish the newest weights + index where the convert cell looks.
-    weights = sorted(exp.glob(f"{model_name}_*e_*s.pth"), key=lambda p: p.stat().st_mtime)
-    pth = _expect(weights[-1] if weights else exp / f"{model_name}.pth", "RVC training")
+    # 4. Publish the last epoch's weights + index where the convert cell looks.
+    #    (Earlier epochs stay in the mirror; scan_voices lists them for cell 3.)
+    weights = epoch_weights(exp)
+    pth = _expect(weights[-1][1] if weights else exp / f"{model_name}.pth", "RVC training")
     shutil.copy2(pth, voices.out / f"{model_name}.pth")
     index = exp / f"{model_name}.index"
     if index.exists():

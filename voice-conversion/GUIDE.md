@@ -193,7 +193,7 @@ Any setting that asks for files (`SONGS`, `REFERENCE`, `DATASET`, `PITCH_REFEREN
    ```
    voices/maria.pth      ← your voice
    voices/maria.index    ← makes the voice more accurate
-   voices/.training/…    ← checkpoints, for continuing training later
+   voices/.training/…    ← checkpoints for continuing training, plus every saved epoch
    ```
    Done. Go to [Recipe C](#7-recipe-c-convert-songs-with-your-rvc-voice) to use it.
 
@@ -208,7 +208,7 @@ Any setting that asks for files (`SONGS`, `REFERENCE`, `DATASET`, `PITCH_REFEREN
 | What you hear | What to do |
 |---|---|
 | Sounds like a blend, not quite the singer | train more: continue to 300–400 |
-| Metallic, robotic, buzzy artefacts | overtrained: next time, stop earlier (e.g. 150) |
+| Metallic, robotic, buzzy artefacts | overtrained: try an earlier saved epoch in cell 3, e.g. `MODEL = "maria_150e"` (cell 1 lists them) |
 | Good | stop: you're done |
 
 ---
@@ -305,7 +305,7 @@ Already converted a song with the same voice? It's skipped (`already exists`). S
 **Cell 3 · RVC convert**
 | Setting | Default | Meaning / when to change |
 |---|---|---|
-| `MODEL` | | the voice's name (the `.pth` file name without `.pth`) |
+| `MODEL` | | the voice's name (the `.pth` file name without `.pth`), or an epoch saved during training, e.g. `maria_150e` |
 | `PITCH` | `0` | like `SEMITONES` above |
 | `INDEX_RATE` | `0.5` | 0–1. How strongly to pull towards the trained voice (needs the `.index`). Higher sounds more like the voice but can get less clear |
 | `PROTECT` | `0.33` | 0–0.5. Protects breaths and consonants from artefacts. Lower means stronger protection |
@@ -319,7 +319,7 @@ Already converted a song with the same voice? It's skipped (`already exists`). S
 | `MODEL_NAME` | | the voice's name. Required when `DATASET` is numbers. Reuse it to continue training |
 | `ISOLATE_VOCALS` | `True` | `False` for clean vocal stems |
 | `EPOCHS` | `200` | total training length ([how many?](#training-again-or-longer)) |
-| `SAVE_EVERY` | `10` | how often checkpoints are saved, in epochs. Leave as is |
+| `SAVE_EVERY` | `10` | how often checkpoints are saved, in epochs (1–100). Each save also keeps that epoch's voice file (about 55 MB), usable in cell 3. Leave as is |
 | `BATCH_SIZE` | `8` | leave as is. Lower it (e.g. 4) only if you get an "out of memory" error |
 | `SAMPLE_RATE` | `40000` | leave as is |
 
@@ -360,7 +360,7 @@ There's a Colab version: `Voice_Conversion.ipynb` (there's an "Open in Colab" li
 | `CUDA out of memory` while training | the batch doesn't fit in GPU memory | `BATCH_SIZE = 4` |
 | the voice strains, or sounds like a chipmunk or a giant | the singers sit in different ranges | `SEMITONES`/`PITCH` ±12, or `AUTO_OCTAVE = True` |
 | the original singer's backing vocals are still audible | the vocal split only takes the lead vocal | expected. Use songs with a clear lead, or your own stems |
-| metallic or robotic RVC voice | overtrained, or `INDEX_RATE` too high | fewer epochs next time, or `INDEX_RATE = 0.3` |
+| metallic or robotic RVC voice | overtrained, or `INDEX_RATE` too high | an earlier saved epoch (`MODEL = "maria_150e"`), or `INDEX_RATE = 0.3` |
 | `already exists (tick OVERWRITE to redo)` | that song and voice were done before | `OVERWRITE = True` |
 | the first run takes ages, with many install lines | each engine sets up its own environment and downloads models on first use | normal: a few minutes per engine, once per session |
 | `Warning: Skipped loading some keys due to shape mismatch` (Seed-VC) | comes from Seed-VC's own model files | harmless as far as we know. Judge by ear |
@@ -385,4 +385,4 @@ There's a Colab version: `Voice_Conversion.ipynb` (there's an "Open in Colab" li
 - **Training safety net:**
   - Checkpoints are mirrored to `voices/.training/<name>/` as training runs.
   - A new run looks for them in the output folder and in attached inputs, then resumes.
-  - Only the newest voice file and the latest full checkpoint are kept. Each full checkpoint set is about 1.3 GB.
+  - Only the latest full checkpoint is kept (about 1.3 GB). Every voice file saved along the way is kept (about 55 MB each), so an earlier epoch can be picked in cell 3 as `<name>_<epoch>e`.

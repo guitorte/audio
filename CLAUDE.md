@@ -66,7 +66,7 @@ Song → BS-RoFormer split → convert **only the vocal** with Seed-VC or RVC �
 - `vc.py` imports `../neural-upscaler/upscaler.py` as `U` for Drive lookup, file selection, decoding, `separate_vocals`, `run`, `venv_env` and `excerpt`. Changes there affect both projects.
 - Both engines run from pinned clones with `cwd` set to the clone. Pass them **absolute paths**.
 - **Applio exits 0 even when a step failed**, printing "success" after an error. Never trust its exit code: `_expect` / `_expect_files` check that each step wrote its output.
-- Training mirrors finished checkpoints to `voices/.training/<name>/` (a file is copied once it's been unchanged for 30 s, and only the newest voice `.pth` is kept). If the local run is gone, `train()` restores the mirror and Applio resumes from `G_/D_`. Always pass `--save-only-latest`: each full checkpoint set is about 1.3 GB.
+- Training mirrors finished checkpoints to `voices/.training/<name>/` (a file is copied once it's been unchanged for 30 s; nothing is deleted from the mirror, so every `<name>_<N>e_<S>s.pth` saved along the way stays, about 55 MB each). `scan_voices` lists those as extra models (`Voices.epochs`) so cell 3 can pick `MODEL = "<name>_<N>e"` when the final epoch is overtrained; `train()` publishes the highest epoch by number, not mtime (a resumed run restores old files). `TrainOptions.check()` enforces Applio's CLI ranges (e.g. `SAVE_EVERY` 1–100) before anything installs. If the local run is gone, `train()` restores the mirror and Applio resumes from `G_/D_`. Always pass `--save-only-latest`: each full checkpoint set is about 1.3 GB.
 
 ## vocal-lab
 

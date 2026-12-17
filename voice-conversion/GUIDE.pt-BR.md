@@ -193,7 +193,7 @@ Toda opção que pede arquivos (`SONGS`, `REFERENCE`, `DATASET`, `PITCH_REFERENC
    ```
    voices/maria.pth      ← sua voz
    voices/maria.index    ← deixa a voz mais fiel
-   voices/.training/…    ← checkpoints, para continuar o treino depois
+   voices/.training/…    ← checkpoints para continuar o treino, e cada época salva
    ```
    Pronto. Vá para a [Receita C](#7-receita-c-converter-músicas-com-sua-voz-rvc) para usá-la.
 
@@ -208,7 +208,7 @@ Toda opção que pede arquivos (`SONGS`, `REFERENCE`, `DATASET`, `PITCH_REFERENC
 | O que você ouve | O que fazer |
 |---|---|
 | Parece uma mistura, não exatamente o cantor | treine mais: continue até 300–400 |
-| Artefatos metálicos, robóticos, chiados | treinou demais: da próxima vez, pare antes (ex.: 150) |
+| Artefatos metálicos, robóticos, chiados | treinou demais: teste uma época salva antes, na célula 3, ex.: `MODEL = "maria_150e"` (a célula 1 lista todas) |
 | Está bom | pare: terminou |
 
 ---
@@ -305,7 +305,7 @@ Já converteu uma música com a mesma voz? Ela é pulada (`already exists`). Def
 **Célula 3 · conversão RVC**
 | Opção | Padrão | Significado / quando mudar |
 |---|---|---|
-| `MODEL` | | o nome da voz (o nome do arquivo `.pth`, sem o `.pth`) |
+| `MODEL` | | o nome da voz (o nome do arquivo `.pth`, sem o `.pth`), ou uma época salva no treino, ex.: `maria_150e` |
 | `PITCH` | `0` | igual ao `SEMITONES` acima |
 | `INDEX_RATE` | `0.5` | 0–1. Quanto puxar o timbre para a voz treinada (precisa do `.index`). Mais alto fica mais parecido com a voz, mas às vezes menos nítido |
 | `PROTECT` | `0.33` | 0–0,5. Protege respirações e consoantes de artefatos. Mais baixo protege mais |
@@ -319,7 +319,7 @@ Já converteu uma música com a mesma voz? Ela é pulada (`already exists`). Def
 | `MODEL_NAME` | | o nome da voz. Obrigatório quando `DATASET` são números. Use o mesmo nome para continuar treinando |
 | `ISOLATE_VOCALS` | `True` | `False` para stems de voz limpos |
 | `EPOCHS` | `200` | duração total do treino ([quantas?](#treinar-de-novo-ou-por-mais-tempo)) |
-| `SAVE_EVERY` | `10` | a cada quantas épocas salvar um checkpoint. Deixe como está |
+| `SAVE_EVERY` | `10` | a cada quantas épocas salvar um checkpoint (1–100). Cada salvamento também guarda o arquivo de voz daquela época (uns 55 MB), que dá para usar na célula 3. Deixe como está |
 | `BATCH_SIZE` | `8` | deixe como está. Baixe para 4 só se der erro de "out of memory" |
 | `SAMPLE_RATE` | `40000` | deixe como está |
 
@@ -360,7 +360,7 @@ Existe uma versão para Colab: `Voice_Conversion.ipynb` (há um link "Open in Co
 | `CUDA out of memory` no treino | o lote não cabe na memória da GPU | `BATCH_SIZE = 4` |
 | a voz soa forçada, ou como esquilo ou gigante | os cantores ficam em regiões diferentes | `SEMITONES`/`PITCH` ±12, ou `AUTO_OCTAVE = True` |
 | ainda dá para ouvir os backing vocals do cantor original | a separação só pega a voz principal | esperado. Use músicas com voz principal clara, ou seus próprios stems |
-| voz RVC metálica ou robótica | treinou demais, ou `INDEX_RATE` alto demais | menos épocas da próxima vez, ou `INDEX_RATE = 0.3` |
+| voz RVC metálica ou robótica | treinou demais, ou `INDEX_RATE` alto demais | uma época salva antes (`MODEL = "maria_150e"`), ou `INDEX_RATE = 0.3` |
 | `already exists (tick OVERWRITE to redo)` | aquela música com aquela voz já foi feita | `OVERWRITE = True` |
 | a primeira execução demora muito, com várias linhas de instalação | cada motor monta seu próprio ambiente e baixa modelos no primeiro uso | normal: alguns minutos por motor, uma vez por sessão |
 | `Warning: Skipped loading some keys due to shape mismatch` (Seed-VC) | vem dos próprios arquivos de modelo do Seed-VC | inofensivo, até onde sabemos. Julgue pelo ouvido |
@@ -385,4 +385,4 @@ Existe uma versão para Colab: `Voice_Conversion.ipynb` (há um link "Open in Co
 - **Rede de segurança do treino:**
   - Os checkpoints são espelhados em `voices/.training/<nome>/` durante o treino.
   - Uma nova execução procura por eles na pasta de saída e nas entradas conectadas, e então continua.
-  - Só ficam guardados o arquivo de voz mais recente e o último checkpoint completo. Cada conjunto completo tem uns 1,3 GB.
+  - Só fica guardado o último checkpoint completo (uns 1,3 GB). Todo arquivo de voz salvo no caminho fica guardado (uns 55 MB cada), então dá para escolher uma época anterior na célula 3 como `<nome>_<época>e`.
