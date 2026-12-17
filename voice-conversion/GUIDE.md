@@ -200,8 +200,10 @@ Any setting that asks for files (`SONGS`, `REFERENCE`, `DATASET`, `PITCH_REFEREN
 ### Training again or longer
 **It stopped early** (Kaggle's time limit, a crash), **or the voice isn't convincing yet:**
 1. Open the notebook ▸ **Add Input** ▸ **Notebook Output** ▸ pick the training version.
-2. In cell 4, keep the **same `MODEL_NAME`** and set `EPOCHS` to the new **total** (e.g. `300`).
+2. In cell 4, keep the **same `MODEL_NAME`** and **`SAMPLE_RATE`**, and set `EPOCHS` to the new **total** (e.g. `300`). A different `SAMPLE_RATE` stops with a message: it needs a new `MODEL_NAME`.
 3. **Save & Run All** again. It prints `resuming from checkpoints …` and continues from where it stopped, not from zero.
+
+**Changed the recordings** (`DATASET`) **or `ISOLATE_VOCALS`?** They're prepared again automatically (`preparing them again`), and training continues from the checkpoints on the new material. To start from zero instead, use a new `MODEL_NAME`.
 
 **How many epochs?**
 
@@ -269,10 +271,10 @@ Everything is written to **`/kaggle/working/`** (on Colab: inside your Drive fol
 | `converted/<song>__<voice>__<engine>_vocals.wav` | just the new vocal, the same length as the song, ready for a DAW |
 | `converted/<…>.json` | the settings that were used |
 | `voices/<name>.pth` + `.index` | voices you trained |
-| `results.zip` | everything in `converted/`, zipped (made by cell 6) |
+| `results.zip` | everything in `converted/`, zipped (made by cell 6 in an interactive session) |
 
 ⚠️ **Kaggle deletes `/kaggle/working` when the session ends**, unless you either:
-- **download** it: run **cell 6**, then in the right panel open **Output** and download `results.zip`; or
+- **download** it: run **cell 6**, then in the right panel open **Output** and download `results.zip`. (A saved version skips the zip: its Output tab already has `converted/`.) Or
 - **save a version**: *Save Version ▸ Save & Run All*. The files stay in that version's **Output** tab and can be attached to later sessions.
 
 Already converted a song with the same voice? It's skipped (`already exists`). Set `OVERWRITE = True` to redo it.
@@ -383,6 +385,6 @@ There's a Colab version: `Voice_Conversion.ipynb` (there's an "Open in Colab" li
 - **Scratch space:** temporary files go in `/tmp` (Kaggle) or `/content` (Colab) and vanish with the session.
 - **Volume:** both engines normalise their output, so the new vocal is scaled back to the original vocal's level before mixing.
 - **Training safety net:**
-  - Checkpoints are mirrored to `voices/.training/<name>/` as training runs.
+  - Checkpoints are mirrored to `voices/.training/<name>/` as training runs, checked every minute. Each copy is kept only if the checkpoint didn't change while it was being copied, so a half-written file never lands there.
   - A new run looks for them in the output folder and in attached inputs, then resumes.
   - Only the latest full checkpoint is kept (about 1.3 GB). Every voice file saved along the way is kept (about 55 MB each), so an earlier epoch can be picked in cell 3 as `<name>_<epoch>e`.

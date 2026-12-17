@@ -200,8 +200,10 @@ Toda opção que pede arquivos (`SONGS`, `REFERENCE`, `DATASET`, `PITCH_REFERENC
 ### Treinar de novo ou por mais tempo
 **Se parou antes do fim** (limite de tempo do Kaggle, um erro) **ou se a voz ainda não convence:**
 1. Abra o notebook ▸ **Add Input** ▸ **Notebook Output** ▸ escolha a versão do treino.
-2. Na célula 4, mantenha o **mesmo `MODEL_NAME`** e coloque em `EPOCHS` o novo **total** (ex.: `300`).
+2. Na célula 4, mantenha o **mesmo `MODEL_NAME`** e o **mesmo `SAMPLE_RATE`**, e coloque em `EPOCHS` o novo **total** (ex.: `300`). Um `SAMPLE_RATE` diferente para com uma mensagem: ele pede um `MODEL_NAME` novo.
 3. **Save & Run All** de novo. Ele mostra `resuming from checkpoints …` e continua de onde parou, não do zero.
+
+**Mudou as gravações** (`DATASET`) **ou o `ISOLATE_VOCALS`?** Elas são preparadas de novo automaticamente (`preparing them again`), e o treino continua a partir dos checkpoints com o material novo. Para começar do zero, use um `MODEL_NAME` novo.
 
 **Quantas épocas?**
 
@@ -269,10 +271,10 @@ Tudo é gravado em **`/kaggle/working/`** (no Colab: dentro da sua pasta no Driv
 | `converted/<música>__<voz>__<motor>_vocals.wav` | só a nova voz, com a mesma duração da música, pronta para uma DAW |
 | `converted/<…>.json` | as configurações usadas |
 | `voices/<nome>.pth` + `.index` | vozes que você treinou |
-| `results.zip` | tudo de `converted/`, compactado (feito pela célula 6) |
+| `results.zip` | tudo de `converted/`, compactado (feito pela célula 6 numa sessão interativa) |
 
 ⚠️ **O Kaggle apaga `/kaggle/working` quando a sessão termina**, a não ser que você:
-- **baixe**: rode a **célula 6** e, no painel da direita, abra **Output** e baixe o `results.zip`; ou
+- **baixe**: rode a **célula 6** e, no painel da direita, abra **Output** e baixe o `results.zip`. (Uma versão salva pula o zip: a aba Output dela já tem a `converted/`.) Ou
 - **salve uma versão**: *Save Version ▸ Save & Run All*. Os arquivos ficam na aba **Output** daquela versão e podem ser conectados em sessões futuras.
 
 Já converteu uma música com a mesma voz? Ela é pulada (`already exists`). Defina `OVERWRITE = True` para refazer.
@@ -383,6 +385,6 @@ Existe uma versão para Colab: `Voice_Conversion.ipynb` (há um link "Open in Co
 - **Arquivos temporários:** ficam em `/tmp` (Kaggle) ou `/content` (Colab) e somem com a sessão.
 - **Volume:** os dois motores normalizam a saída, então a nova voz é ajustada de volta para o volume da voz original antes da mixagem.
 - **Rede de segurança do treino:**
-  - Os checkpoints são espelhados em `voices/.training/<nome>/` durante o treino.
+  - Os checkpoints são espelhados em `voices/.training/<nome>/` durante o treino, com verificação a cada minuto. Cada cópia só fica se o checkpoint não mudou enquanto era copiado, então um arquivo gravado pela metade nunca vai parar lá.
   - Uma nova execução procura por eles na pasta de saída e nas entradas conectadas, e então continua.
   - Só fica guardado o último checkpoint completo (uns 1,3 GB). Todo arquivo de voz salvo no caminho fica guardado (uns 55 MB cada), então dá para escolher uma época anterior na célula 3 como `<nome>_<época>e`.

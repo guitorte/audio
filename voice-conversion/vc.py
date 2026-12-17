@@ -12,6 +12,7 @@ MPLBACKEND/PYTHONPATH).
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -496,36 +497,70 @@ class TrainOptions:
 
 
 class _Mirror:
-    """Copy finished checkpoint files to the output folder while Applio trains.
+    """Copy checkpoint files to the output folder while Applio trains.
 
     Colab can disconnect and Kaggle sessions end; mirrored checkpoints let the
-    next run resume. A file is copied once it has been unchanged for 30 s, so a
-    half-written checkpoint is never mirrored. Nothing is ever deleted from the
-    mirror: every voice file saved during training is kept, so an earlier,
-    less overtrained epoch can still be used.
+    next run resume. Each entry of ``groups`` is a glob pattern or a tuple of
+    patterns copied together (``G_*`` with ``D_*``, so a resume never pairs a
+    generator and discriminator from different saves).
+
+    A short dataset can save every 30 s, faster than a "wait until unchanged"
+    rule can keep up with, and Applio rewrites ``G_/D_`` in place. So a group
+    is copied to ``.part`` files, kept only if no source file changed during
+    the copy, and then swapped in with ``os.replace``; otherwise it is retried
+    on the next pass. A torn checkpoint therefore never reaches the mirror.
+    Nothing is deleted from the mirror: every voice file saved during training
+    is kept, so an earlier, less overtrained epoch can still be used.
     """
-    def __init__(self, src: Path, dst: Path, patterns: tuple[str, ...]):
-        self.src, self.dst, self.patterns = src, dst, patterns
+    def __init__(self, src: Path, dst: Path, groups: tuple[str | tuple[str, ...], ...], every: float = 60.0):
+        self.src, self.dst, self.every = src, dst, every
+        self.groups = [g if isinstance(g, tuple) else (g,) for g in groups]
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self._loop, daemon=True)
 
-    def sync(self, settle: float = 30.0) -> None:
+    @staticmethod
+    def _key(st: os.stat_result) -> tuple[int, int]:
+        return st.st_mtime_ns, st.st_size
+
+    def _mirrored(self, f: Path, st: os.stat_result) -> bool:
+        dst = self.dst / f.name
+        return dst.exists() and self._key(dst.stat()) == self._key(st)
+
+    def sync(self, settle: float = 5.0) -> None:
+        """One pass. ``settle``: skip a group while any of its files changed in the last few seconds."""
         self.dst.mkdir(parents=True, exist_ok=True)
-        for pattern in self.patterns:
-            for f in sorted(self.src.glob(pattern), key=lambda p: p.stat().st_mtime):
-                mtime, dst = f.stat().st_mtime, self.dst / f.name
-                # copy2 keeps mtime, so an unchanged (or just-restored) file is skipped.
-                if time.time() - mtime > settle and not (dst.exists() and dst.stat().st_mtime == mtime):
-                    shutil.copy2(f, dst)
+        for group in self.groups:
+            before = {f: f.stat() for pattern in group for f in sorted(self.src.glob(pattern))}
+            todo = [f for f, st in before.items() if not self._mirrored(f, st)]
+            if not todo or any(time.time() - st.st_mtime < settle for st in before.values()):
+                continue
+            parts = []
+            try:
+                for f in todo:
+                    part = self.dst / f"{f.name}.part"
+                    shutil.copyfile(f, part)
+                    parts.append((f, part))
+                if all(f.exists() and self._key(f.stat()) == self._key(st) for f, st in before.items()):
+                    for f, part in parts:
+                        st = before[f]
+                        os.utime(part, ns=(st.st_atime_ns, st.st_mtime_ns))  # so the next pass sees it's current
+                        os.replace(part, self.dst / f.name)
+                    parts = []
+            finally:
+                for _, part in parts:  # a source changed mid-copy (or the copy failed): try next pass
+                    part.unlink(missing_ok=True)
 
     def _loop(self) -> None:
-        while not self.stop.wait(60):
+        while not self.stop.wait(self.every):
             try:
                 self.sync()
             except OSError as e:
                 print(f"   (checkpoint mirror skipped: {e})", flush=True)
 
     def __enter__(self):
+        self.dst.mkdir(parents=True, exist_ok=True)
+        for leftover in self.dst.glob("*.part"):  # from a session that ended mid-copy
+            leftover.unlink()
         self.thread.start()
         return self
 
@@ -573,6 +608,37 @@ def training_set(folder: Path, voices: Voices, dataset: str, model_name: str) ->
     return U.safe_stem(Path(model_name)).replace(" ", "_"), files
 
 
+PREPARED = "prepared.json"  # in Applio's logs/<model>: what the sliced audio and features were made from
+_PREPARED_DIRS = ("sliced_audios", "sliced_audios_16k", "f0", "f0_voiced", "extracted")
+
+
+def _match_prepared(exp: Path, model_name: str, current: dict) -> None:
+    """Throw away Applio's prepared data when it was made from other recordings or another sample rate.
+
+    Applio skips nothing on its own, but ``train()`` skips preprocess/extract
+    when their output exists, and ``extract_index`` keeps an existing index.
+    Checkpoints (``G_/D_``) are kept: training continues on the new data.
+    """
+    marker = exp / PREPARED
+    previous = json.loads(marker.read_text()) if marker.exists() else None
+    config = exp / "config.json"
+    if config.exists():
+        trained_sr = json.loads(config.read_text()).get("data", {}).get("sample_rate")
+        if trained_sr and trained_sr != current["sample_rate"]:
+            if any(exp.glob("G_*.pth")):
+                raise ValueError(f"'{model_name}' was trained at {trained_sr} Hz. Set SAMPLE_RATE = {trained_sr} "
+                                 f"to continue it, or use a new MODEL_NAME for {current['sample_rate']} Hz.")
+            config.unlink()  # Applio writes it only when missing
+    if previous == current:
+        return
+    if previous is not None or any((exp / d).exists() for d in _PREPARED_DIRS):
+        print("   recordings or settings changed since the last preparation: preparing them again", flush=True)
+    for d in _PREPARED_DIRS:
+        shutil.rmtree(exp / d, ignore_errors=True)
+    for f in ("filelist.txt", f"{model_name}.index", PREPARED):
+        (exp / f).unlink(missing_ok=True)
+
+
 def train(folder: Path, dataset: str, model_name: str, opts: TrainOptions,
           out: Path | None = None) -> tuple[Path, Path | None]:
     """Train from ``<folder>/voices/<dataset>/`` or files picked from ``folder``;
@@ -584,19 +650,25 @@ def train(folder: Path, dataset: str, model_name: str, opts: TrainOptions,
         U.setup_main(True, False, False)
     python = setup_applio(for_training=True)
 
-    # 1. Clean, decoded copies of the recordings.
+    # 1. Clean, decoded copies of the recordings, redone when a recording or
+    #    ISOLATE_VOCALS changed since an earlier run in this session.
     data = WORK / "datasets" / model_name
     print(f"\nPreparing {len(files)} recordings for '{model_name}': " + ", ".join(f.name for f in files), flush=True)
-    wanted = {f"{U.safe_stem(src)}.wav" for src in files}
-    for stale in data.glob("*.wav") if data.is_dir() else []:
-        if stale.name not in wanted:  # dropped from the selection since the last run
-            stale.unlink()
+    wanted = {f"{U.safe_stem(src)}.wav": {"source": src.name, "bytes": src.stat().st_size,
+                                          "isolated": opts.isolate_vocals} for src in files}
+    made_from = data / "sources.json"
+    cached = json.loads(made_from.read_text()) if made_from.exists() else {}
+    for old in data.glob("*.wav") if data.is_dir() else []:
+        if cached.get(old.name) != wanted.get(old.name):  # dropped from the selection, or made differently
+            old.unlink()
     for src in files:
         dst = data / f"{U.safe_stem(src)}.wav"
         if dst.exists():
             continue
         vocals_wav, _, vocals = split(src, WORK / "songs" / U.safe_stem(src), opts.isolate_vocals)
         U.write(dst, mono(vocals), SR)
+        cached[dst.name] = wanted[dst.name]
+        made_from.write_text(json.dumps(cached, ensure_ascii=False, indent=1))
 
     # 2. Resume if a previous session got this far.
     exp = APPLIO_DIR / "logs" / model_name
@@ -607,6 +679,7 @@ def train(folder: Path, dataset: str, model_name: str, opts: TrainOptions,
         for f in sources[0].iterdir():
             shutil.copy2(f, exp / f.name)
         print(f"   resuming from checkpoints saved in {sources[0]}")
+    _match_prepared(exp, model_name, {"recordings": wanted, "sample_rate": opts.sample_rate})
 
     env, sr = U.venv_env(), str(opts.sample_rate)
     # "-" = CPU. Applio's extract silently writes nothing if told to use a GPU that isn't there.
@@ -620,10 +693,12 @@ def train(folder: Path, dataset: str, model_name: str, opts: TrainOptions,
         U.run([python, "core.py", "extract", "--model-name", model_name, "--sample-rate", sr,
                "--f0-method", "rmvpe", "--gpu", gpu, "--cpu-cores", 2], cwd=APPLIO_DIR, env=env)
         _expect_files(exp / "extracted", "*.npy", "Applio feature extraction")
+    (exp / PREPARED).write_text(json.dumps({"recordings": wanted, "sample_rate": opts.sample_rate},
+                                           ensure_ascii=False, indent=1))
 
     # 3. Train, mirroring checkpoints to the output folder as they appear.
-    with _Mirror(exp, mirror, ("G_*.pth", "D_*.pth", "config.json", "model_info.json", "*.index",
-                               f"{model_name}_*e_*s.pth")):
+    with _Mirror(exp, mirror, (("G_*.pth", "D_*.pth"), "config.json", "model_info.json", PREPARED,
+                               "*.index", f"{model_name}_*e_*s.pth")):
         U.run([python, "core.py", "train", "--model-name", model_name, "--sample-rate", sr,
                "--total-epoch", opts.epochs, "--save-every-epoch", opts.save_every,
                "--batch-size", opts.batch_size, "--save-only-latest", "--gpu", gpu], cwd=APPLIO_DIR, env=env)
@@ -641,6 +716,24 @@ def train(folder: Path, dataset: str, model_name: str, opts: TrainOptions,
 
 
 # --------------------------------------------------------------------------- Kaggle
+
+def zip_results(out: Path) -> Path | None:
+    """``<out>/results.zip`` of ``converted/`` for downloading from an interactive Kaggle session.
+
+    Skipped in a saved version (*Save & Run All*): that version's Output
+    already holds ``converted/``, and the zip would store it a second time.
+    """
+    converted = out / OUT_SUBDIR
+    if not converted.is_dir() or not any(converted.iterdir()):
+        print("Nothing converted yet.")
+        return None
+    if os.environ.get("KAGGLE_KERNEL_RUN_TYPE") == "Batch":
+        print("Saved version: no results.zip needed. Download converted/ from this version's Output tab.")
+        return None
+    path = Path(shutil.make_archive(str(out / "results"), "zip", out, OUT_SUBDIR))
+    print(f"{path}  ({path.stat().st_size / 1e6:.0f} MB). Download it from the Output panel on the right.")
+    return path
+
 
 KAGGLE_INPUT = Path("/kaggle/input")
 KAGGLE_OUTPUT = Path("/kaggle/working")
