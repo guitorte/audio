@@ -209,12 +209,25 @@ def _fuse(game, pitch, tune, ours, attacks, scale):
     return out, theirs
 
 
+def _fix_octaves(pitch, second, game):
+    """pYIN takes a loud 2nd harmonic for the note: where GAME and CREPE agree an octave away, follow them."""
+    out = pitch.copy()
+    for a, b, p in game:
+        s = slice(max(0, int(round(a / DT))), max(0, int(round(b / DT))))
+        gap = out[s] - second[s]
+        wrong = (np.abs(np.abs(gap) - 12) < 1) & (np.abs(second[s] - p) < 1.5)
+        out[s] = np.where(wrong, out[s] - 12 * np.sign(gap), out[s])
+    return out
+
+
 def fuse(measures: dict, game: list[tuple[float, float, float]]) -> tuple[list[dict], dict]:
     """``game``: (onset s, offset s, MIDI pitch, decimals allowed). Returns the notes and {tuning, scale}."""
     import librosa
     pitch, level, attacks, second = measures["pitch"], measures["level"], measures["attacks"], measures.get("crepe")
     if not game or np.isfinite(pitch).sum() < 50:
         raise RuntimeError("voz insuficiente para a fusão")
+    if second is not None:
+        pitch = measures["pitch"] = _fix_octaves(pitch, second, game)   # the caller draws the bends from it
     name = lambda p: librosa.midi_to_note(int(p), unicode=False)
     tune = tuning(pitch)
     scale = scale_of(viterbi(pitch - tune, level))
