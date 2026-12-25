@@ -487,8 +487,9 @@ def check_round_trip(pm, txt_path: str | Path, drop_vocals: bool = False) -> Non
     if len(insts) != len(back.instruments):
         raise AssertionError(f"{txt_path}: {len(insts)} tracks, text gives {len(back.instruments)}")
     for a, b in zip(insts, back.instruments):
-        sa = sorted((round(n.start, 3), n.pitch, n.velocity) for n in a.notes)
-        sb = sorted((round(n.start, 3), n.pitch, n.velocity) for n in b.notes)
+        # Format like the text does: numpy's round() sends exact half-milliseconds (0.0125) the other way.
+        sa = sorted((f"{n.start:.3f}", n.pitch, n.velocity) for n in a.notes)
+        sb = sorted((f"{n.start:.3f}", n.pitch, n.velocity) for n in b.notes)
         if sa != sb or a.name != b.name or a.is_drum != b.is_drum:
             raise AssertionError(f"{txt_path}: track {a.name} doesn't round-trip")
 
