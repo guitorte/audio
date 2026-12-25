@@ -34,6 +34,7 @@ State (runs, candidates, stems) is module-level and is reset by :func:`start`.
 from __future__ import annotations
 
 import gc
+import hashlib
 import importlib.util
 import json
 import os
@@ -71,6 +72,8 @@ SEPARATORS = {
 GAME_COMMIT = "69ba01ded0ddda5495e51ba373685f1be1a67ea2"
 GAME_ZIP = "https://github.com/openvpi/GAME/releases/download/v1.0.3/GAME-1.0.3-{size}-onnx.zip"
 GAME_SLICER = f"https://raw.githubusercontent.com/openvpi/GAME/{GAME_COMMIT}/inference/slicer2.py"
+GAME_SLICER_MIRROR = f"https://cdn.jsdelivr.net/gh/openvpi/GAME@{GAME_COMMIT}/inference/slicer2.py"
+GAME_SLICER_SHA256 = "e4001f6c418dc3b14b6205dbbbae269f9ad0c364f832eab2606e200fe63546c2"
 
 ADT_STR_REPO = "Pierfrancesco/adt-str"
 ADT_STR_ENV = WORK / "envs" / "adt_str"
@@ -90,15 +93,32 @@ CATEGORY_PROGRAM = {"vocals": 53, "bass": 33, "guitar": 27, "piano": 0, "other":
 
 # --------------------------------------------------------------------------- helpers
 
-def download(url: str, dst: Path) -> Path:
+def download(url: str, dst: Path, mirror: str | None = None, sha256: str | None = None, tries: int = 4) -> Path:
+    """Fetch ``url`` once and keep it. Passing failures (GitHub's 429/5xx, dropped connections) are retried,
+    alternating with ``mirror`` when there is one; ``sha256`` rejects anything but the expected file."""
     if dst.exists() and dst.stat().st_size > 0:
         return dst
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_suffix(dst.suffix + ".part")
-    print(f"baixando {url}", flush=True)
-    urllib.request.urlretrieve(url, tmp)
-    tmp.rename(dst)
-    return dst
+    urls = [url, mirror] if mirror else [url]
+    for k in range(tries):
+        source = urls[k % len(urls)]
+        print(f"baixando {source}", flush=True)
+        try:
+            urllib.request.urlretrieve(source, tmp)
+            if sha256 and hashlib.sha256(tmp.read_bytes()).hexdigest() != sha256:
+                raise OSError("o arquivo baixado não é o esperado")
+            tmp.rename(dst)
+            return dst
+        except OSError as e:   # URLError, HTTPError, ContentTooShortError and timeouts are all OSError
+            code = getattr(e, "code", None)
+            permanent = code is not None and code < 500 and code not in (408, 429) and len(urls) == 1
+            if permanent or k == tries - 1:
+                raise
+            wait = 3 * 2 ** k
+            print(f"  ⚠️ {e}; tento de novo em {wait} s", flush=True)
+            time.sleep(wait)
+    raise AssertionError("unreachable")
 
 
 def _torch():
@@ -328,7 +348,7 @@ def _game_load(size: str) -> dict:
         with zipfile.ZipFile(zip_path) as z:
             z.extractall(MODELS)
     # GAME's silence slicer is numpy-only; load it from the pinned commit instead of copying it.
-    slicer_py = download(GAME_SLICER, MODELS / "game_slicer2.py")
+    slicer_py = download(GAME_SLICER, MODELS / "game_slicer2.py", GAME_SLICER_MIRROR, GAME_SLICER_SHA256)
     spec = importlib.util.spec_from_file_location("game_slicer2", slicer_py)
     slicer_mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(slicer_mod)
