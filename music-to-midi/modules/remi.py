@@ -245,7 +245,7 @@ def drum_tempo_hint(chosen: dict[str, Part]) -> float | None:
     return round(bpm, 2)
 
 
-def assemble(chosen: dict[str, Part], tempo: float):
+def assemble(chosen: dict[str, Part], tempo: float, ts=ASSUME_TS):
     """Merge the picked files into one PrettyMIDI with the transcriptions' own notes and velocities.
 
     Pitch bends are dropped. Basic Pitch writes in-tune notes with a +1/3-semitone bend, and a bend
@@ -254,7 +254,7 @@ def assemble(chosen: dict[str, Part], tempo: float):
     """
     import pretty_midi
     pm = pretty_midi.PrettyMIDI(initial_tempo=tempo)
-    pm.time_signature_changes.append(pretty_midi.TimeSignature(*ASSUME_TS, 0.0))
+    pm.time_signature_changes.append(pretty_midi.TimeSignature(*ts, 0.0))
     for stem in STEMS:
         if stem not in chosen:
             continue
@@ -317,15 +317,17 @@ def _beat_grid(beats, subdiv: int) -> np.ndarray:
     return np.array(sorted(grid))
 
 
-def estimate_chords(y, sr, beats, ts=ASSUME_TS) -> list[tuple[float, str]]:
+def estimate_chords(y, sr, beats, per_bar: int = ASSUME_TS[0], first: int = 0) -> list[tuple[float, str]]:
+    """One triad per bar of ``per_bar`` beats; ``first`` is the index of the first downbeat (a pickup gets its own)."""
     import librosa
     if len(beats) < 2:
         return []
     chroma = librosa.feature.chroma_cqt(y=y, sr=sr)
     ctimes = librosa.times_like(chroma, sr=sr, hop_length=512)
     chords = []
-    for b0 in range(0, len(beats) - 1, ts[0]):
-        t0, t1 = beats[b0], beats[min(b0 + ts[0], len(beats) - 1)]
+    starts = ([0] if first else []) + list(range(first, len(beats) - 1, per_bar))
+    for b0, b1 in zip(starts, starts[1:] + [len(beats) - 1]):
+        t0, t1 = beats[b0], beats[b1]
         mask = (ctimes >= t0) & (ctimes < t1)
         if not mask.any():
             continue
@@ -338,10 +340,20 @@ def estimate_chords(y, sr, beats, ts=ASSUME_TS) -> list[tuple[float, str]]:
     return chords
 
 
-def analyze_structure(audio: str | Path, start_bpm: float | None = None) -> dict:
-    """Beat grid, tempo, key and chords of an audio file. ``start_bpm`` guides the tracker (half/double tempo)."""
+def analyze_structure(audio: str | Path, start_bpm: float | None = None, rhythm: dict | None = None) -> dict:
+    """Beat grid, tempo, key and chords of an audio file. ``start_bpm`` guides the tracker (half/double tempo).
+
+    With ``rhythm`` (see ``rhythm.py``) the beats, metre and downbeat come from it; without it, the bars
+    are 4/4 from the first detected beat.
+    """
     import librosa
     y, sr = librosa.load(str(audio), sr=TARGET_SR, mono=True)
+    if rhythm:
+        beats = np.asarray(rhythm["beats"], dtype=float)
+        return {"tempo": rhythm["quarter_bpm"], "beats": beats, "grid": _beat_grid(beats, rhythm["subdiv"]),
+                "key": estimate_key(y, sr), "ts": tuple(int(v) for v in rhythm["meter"].split("/")),
+                "chords": estimate_chords(y, sr, beats, rhythm["per_bar"], rhythm["first"]),
+                "per_bar": rhythm["per_bar"], "subdiv": rhythm["subdiv"], "first": rhythm["first"]}
     kw = {"start_bpm": start_bpm} if start_bpm else {}
     tempo, beats = librosa.beat.beat_track(y=y, sr=sr, units="time", **kw)
     return {"tempo": float(np.atleast_1d(tempo)[0]), "beats": beats,
@@ -367,7 +379,7 @@ def render(pm, wav: Path, sr: int = 44100) -> Path:
 
 
 def structure_for(pm, audio: str | Path | None = None, work: Path | None = None,
-                  hint: float | None = None) -> tuple[dict, str]:
+                  hint: float | None = None, rhythm: dict | None = None) -> tuple[dict, str]:
     """Structure from the song's audio if given, else from a render of ``pm``. Returns it and its source.
 
     ``hint`` guides the beat tracker; by default it's the MIDI's own tempo.
@@ -375,7 +387,7 @@ def structure_for(pm, audio: str | Path | None = None, work: Path | None = None,
     if hint is None:
         hint = float(pm.get_tempo_changes()[1][0]) if len(pm.get_tempo_changes()[1]) else None
     if audio:
-        return analyze_structure(audio, start_bpm=hint), f"áudio ({Path(audio).name})"
+        return analyze_structure(audio, start_bpm=hint, rhythm=rhythm), f"áudio ({Path(audio).name})"
     work = Path(work or tempfile.mkdtemp())
     work.mkdir(parents=True, exist_ok=True)
     wav = render(pm, work / "_structure.wav", sr=TARGET_SR)
@@ -395,8 +407,11 @@ def _bar_pos(t: float, s: dict):
     grid = s.get("grid")
     if grid is None or len(grid) == 0:
         return "-", "-"
-    per_bar = SUBDIV * s.get("ts", ASSUME_TS)[0]
+    subdiv = s.get("subdiv", SUBDIV)
+    per_bar = subdiv * s.get("per_bar", s.get("ts", ASSUME_TS)[0])
     j = int(np.argmin(np.abs(grid - t)))
+    if s.get("first"):   # beats before the first downbeat are bar 0, the pickup, counted from its end
+        j += per_bar - subdiv * s["first"]
     return j // per_bar, j % per_bar
 
 

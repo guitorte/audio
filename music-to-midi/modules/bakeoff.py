@@ -380,11 +380,12 @@ def _game_chunk(g: dict, wav: np.ndarray, language: int, nsteps: int,
 
 def game(vocal_wav: Path, out_mid: Path, size: str = "medium", language: str = "",
          nsteps: int = 8, seg_threshold: float = 0.2, seg_radius: int = 2,
-         est_threshold: float = 0.2, max_chunk_s: float = 20.0) -> Path:
+         est_threshold: float = 0.2, max_chunk_s: float = 20.0, detail: Path | None = None) -> Path:
     """Transcribe a (separated) singing voice with GAME. ``language``: '', 'en', 'ja', 'yue', 'zh'.
 
     Defaults are GAME's CLI defaults (``infer.py extract``): boundary threshold
     0.2, radius 0.02 s (2 frames), 8 D3PM steps, presence threshold 0.2.
+    ``detail``: a CSV with GAME's own decimals, which the MIDI rounds away (45.48 and 44.52 are both 45).
     """
     import librosa
     import pretty_midi
@@ -405,6 +406,7 @@ def game(vocal_wav: Path, out_mid: Path, size: str = "medium", language: str = "
                 chunks.append((off + k / sr, piece))
     inst = pretty_midi.Instrument(program=CATEGORY_PROGRAM["vocals"], name="vocals")
     failed = 0
+    rows = []
     for off, piece in chunks:
         try:
             durs, pres, scores = _game_chunk(g, piece, lang_id, nsteps, seg_threshold, seg_radius,
@@ -417,6 +419,7 @@ def game(vocal_wav: Path, out_mid: Path, size: str = "medium", language: str = "
         onsets = np.minimum(np.concatenate([[0.0], np.cumsum(durs)[:-1]]), length) + off
         offsets = np.minimum(np.cumsum(durs), length) + off
         for on, of, p, v in zip(onsets, offsets, scores, pres):
+            rows.append(f"{on:.3f},{of:.3f},{float(p):.3f},{int(bool(v))}")
             if v and of > on:
                 inst.notes.append(pretty_midi.Note(velocity=90, pitch=int(round(float(p))),
                                                    start=float(on), end=float(of)))
@@ -425,6 +428,8 @@ def game(vocal_wav: Path, out_mid: Path, size: str = "medium", language: str = "
     pm = pretty_midi.PrettyMIDI()
     pm.instruments.append(inst)
     pm.write(str(out_mid))
+    if detail:
+        Path(detail).write_text("\n".join(["inicio_s,fim_s,altura,voz", *rows]) + "\n", encoding="utf-8")
     return out_mid
 
 
