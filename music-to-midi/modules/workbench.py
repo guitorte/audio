@@ -515,7 +515,12 @@ def rhythm(p: Project, meter: str = "auto", downbeat: str | int = "auto", bpm: f
               if (p.midi / n).exists()}
     folder = instruments_dir(p, separation_settings(p)["instruments_model"], separation_settings(p)["instruments_from"])
     have = {s: find(folder / s) for s in INSTRUMENTS}
-    r = H.analyze(p.mix, low=[have[s] for s in ("bass", "drums") if have[s]],
+    snares = []
+    if "drums" in chosen:
+        import pretty_midi
+        snares = [n.start for i in pretty_midi.PrettyMIDI(str(chosen["drums"].path)).instruments
+                  for n in i.notes if n.pitch in (38, 40)]
+    r = H.analyze(p.mix, drums=have["drums"], snares=snares, low=[have[s] for s in ("bass", "drums") if have[s]],
                   harmony=[have[s] for s in ("bass", "guitar", "piano", "other") if have[s]],
                   meter=meter, downbeat=downbeat, bpm=bpm or None, hint=None if bpm else R.drum_tempo_hint(chosen))
     (p.root / "rhythm.json").write_text(json.dumps(r))

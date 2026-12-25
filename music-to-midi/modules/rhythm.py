@@ -50,6 +50,48 @@ def track_beats(mono: np.ndarray, sr: int, bpm: float | None = None, hint: float
     return float(np.atleast_1d(tempo)[0]), beats
 
 
+def refine(beats: np.ndarray, y: np.ndarray, sr: int) -> np.ndarray:
+    """Put the beats on the attacks: librosa's land some 30-40 ms late.
+
+    A song with a machine-steady pulse (Suno, drum machines) gets an exactly even grid, which also removes
+    the tracker's frame-by-frame wobble; otherwise every beat just moves by the same amount.
+    """
+    hop = 64
+    n = len(y) // hop
+    level = 10 * np.log10(np.add.reduceat(y[:n * hop] ** 2, np.arange(0, n * hop, hop)) + 1e-7)
+    w = 4                                                   # ~12 ms before and after
+    cs = np.cumsum(np.r_[0, level])
+    mean = lambda i: (cs[i + w] - cs[i]) / w
+    i = np.arange(w, n - w)
+    rise = np.r_[np.zeros(w), np.maximum(0, mean(i) - mean(i - w)), np.zeros(w)]
+    at = lambda t: rise[np.clip(np.round(t * sr / hop).astype(int), 0, n - 1)].mean()
+    shifts = np.arange(-0.08, 0.0401, 0.002)
+    k = np.arange(len(beats))
+    step, start = np.polyfit(k, beats, 1)
+    if np.percentile(np.abs(beats - start - step * k), 90) < 0.12 * step and np.diff(beats).max() < 1.5 * step:
+        span = np.linspace(-0.06, 0.06, 41) / len(beats)    # the two ends may still be off by a little
+        _, d, s = max((at(start + d + (step + s) * k), d, s) for d in shifts for s in span)
+        return np.maximum(0, start + d + (step + s) * k)
+    d = max(shifts, key=lambda d: at(beats + d))
+    return np.maximum(0, beats + d)
+
+
+def backbeat(beats: np.ndarray, snares) -> tuple[int, int] | None:
+    """(period, phase) in beats when the snare keeps to one beat in 2 or in 4: "2 and 4", or a doubled pulse."""
+    s = np.asarray(sorted(snares), dtype=float)
+    if len(s) < 12 or len(beats) < 16:
+        return None
+    pos = np.interp(s, beats, np.arange(len(beats)))
+    near = np.round(pos)[np.abs(pos - np.round(pos)) < 0.25].astype(int)
+    if len(near) < 0.7 * len(s):
+        return None
+    for period in (4, 2):
+        h = np.bincount(near % period, minlength=period)
+        if h.max() >= 0.8 * h.sum():
+            return period, int(h.argmax())
+    return None
+
+
 def lead_in(beats: np.ndarray) -> tuple[np.ndarray, int]:
     """Carry the pulse back to the start of the song; returns the beats and how many were added.
 
@@ -74,9 +116,11 @@ def accents(beats: np.ndarray, low: np.ndarray, harmony: np.ndarray, sr: int) ->
     chroma = librosa.feature.chroma_cqt(y=harmony, sr=sr, hop_length=HOP)
     f = np.clip(np.round(beats * sr / HOP).astype(int), 0, chroma.shape[1] - 1)
     bass, change = np.zeros(len(f)), np.zeros(len(f))
+    f = np.maximum.accumulate(f)
     for i in range(1, len(f) - 1):
         bass[i] = jump[max(0, f[i] - 3):f[i] + 4].sum()
-        a, b = chroma[:, f[i - 1]:f[i]].mean(1), chroma[:, f[i]:f[i + 1]].mean(1)
+        a = chroma[:, f[max(0, i - 2)]:f[i] + 1].mean(1)                      # two beats each side: arpeggios
+        b = chroma[:, f[i]:f[min(len(f) - 1, i + 2)] + 1].mean(1)             # aren't chord changes
         change[i] = 1 - float(a @ b / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-9))
     z = lambda v: (v - v.mean()) / (v.std() + 1e-9)
     return z(np.nan_to_num(bass)) + 1.5 * z(np.nan_to_num(change))
@@ -92,11 +136,17 @@ def _contrast(acc: np.ndarray, n: int) -> np.ndarray:
     return np.array(out)
 
 
-def guess(acc: np.ndarray, meter: str | None = None) -> tuple[str, int, str]:
+def guess(acc: np.ndarray, meter: str | None = None, snare: int | None = None) -> tuple[str, int, str]:
     """(metre, downbeat phase, "alta"/"baixa"). Only 3/4 and 4/4 are guessed: 6/8 vs 3/4 is a matter of notation.
 
     The threshold comes from the same test on shuffled accents, so a song with no clear bars gives "baixa".
+    ``snare``: 0 or 1, the beats (mod 2) that carry the backbeat. It settles 4/4 and leaves two places for the "one".
     """
+    if snare is not None and meter in (None, "4/4") and len(acc) >= 24:
+        c = _contrast(acc, 4)
+        a, b = [k for k in range(4) if k % 2 != snare]
+        k = a if c[a] >= c[b] else b
+        return "4/4", k, "alta" if abs(c[a] - c[b]) > 2 and c[k] > 0 else "baixa"
     if len(acc) < 24:
         return meter or "4/4", 0, "baixa"
     rng = np.random.default_rng(0)
@@ -122,8 +172,11 @@ def meter_beats(meter: str, bpm: float = 100.0) -> int:
 
 
 def analyze(mix: Path, low: list[Path] = (), harmony: list[Path] = (), meter: str = "auto", downbeat: str | int = "auto",
-            bpm: float | None = None, hint: float | None = None) -> dict:
+            bpm: float | None = None, hint: float | None = None, drums: Path | None = None, snares=()) -> dict:
     """The song's rhythm. ``low``/``harmony``: stems for bass+drums and for chords (default: the mix).
+
+    ``drums``: the stem whose attacks place the beats. ``snares``: snare times from the drum transcription;
+    they tell a doubled pulse (172 for 86) and keep the "one" off the backbeat.
 
     ``downbeat``: "auto" or 1, 2, 3...: which of the detected beats is the first "one".
     """
@@ -133,13 +186,21 @@ def analyze(mix: Path, low: list[Path] = (), harmony: list[Path] = (), meter: st
     tempo, beats = track_beats(y, SR, bpm, hint)
     if len(beats) < 2:
         raise RuntimeError("não achei batidas nesta música; informe o BPM")
+    beats = refine(beats, load([drums]) if drums else y, SR)
+    snare = None
+    back = backbeat(beats, snares) if meter in ("auto", "4/4") else None
+    if back and back[0] == 4 and not bpm and tempo >= 140:   # one snare in 4 beats this fast: it's half the pulse
+        beats, tempo, snare = beats[back[1] % 2::2], tempo / 2, back[1] // 2
+    elif back and back[0] == 2:
+        snare = back[1]
+    tempo = 60 * (len(beats) - 1) / float(beats[-1] - beats[0])
     acc = accents(beats, load(low) if low else y, load(harmony) if harmony else y, SR)
     fixed = None if meter == "auto" else meter
     if fixed and layout(fixed, tempo)[0] != meter_beats(fixed):   # 6/8 or 12/8 tracked in eighths
         n = layout(fixed, tempo)[0]
         m, first, sure = fixed, int(_contrast(acc, n).argmax()) if len(acc) >= 4 * n else 0, "baixa"
     else:
-        m, first, sure = guess(acc, fixed)
+        m, first, sure = guess(acc, fixed, snare)
     per_bar, subdiv, quarter = layout(m, tempo)
     beats, added = lead_in(beats)
     first = (first + added) % per_bar
