@@ -271,11 +271,11 @@ def fuse(measures: dict, game: list[tuple[float, float, float]]) -> tuple[list[d
 
 # ---------------------------------------------------------------- files
 
-def to_midi(notes: list[dict], pitch, tune_cents: float, bends: bool, program: int = 80):
+def to_midi(notes: list[dict], pitch, tune_cents: float, bends: bool, program: int = 80, tempo: float = 120.0):
     """PrettyMIDI of the notes; ``bends`` adds slides and vibrato (±2 semitones, back to 0 after each note)."""
     import pretty_midi
     from scipy.ndimage import median_filter
-    pm = pretty_midi.PrettyMIDI(resolution=960)
+    pm = pretty_midi.PrettyMIDI(resolution=960, initial_tempo=tempo)
     inst = pretty_midi.Instrument(program=program, name="vocals")
     for n, k_next in zip(notes, [*notes[1:], None]):
         inst.notes.append(pretty_midi.Note(n["velocity"], n["midi"], n["start"], n["end"]))
