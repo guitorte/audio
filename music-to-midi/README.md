@@ -126,6 +126,7 @@ Uma música, uma pasta de projeto, da separação ao pacote final. Junta o que a
 | 8 · Exportar | MP3 do MIDI sobre o ritmo (opcional) | `remi`: MIDI montado + MIDI-TEXT v2 inteiro, instrumental e por parte |
 | 9 · Pacote | — | um zip pequeno para uma sessão do Claude, baixado para o computador |
 | 10 · Liberar espaço | o que fica sem perda; o resto vira MP3 (320, 192 ou 128 kbps) | ffmpeg |
+| 11 · Baixar tudo | — | a pasta inteira do projeto num zip, baixado sem ocupar o Drive |
 
 Cada lista tem um **atalho** no topo (*todas*, *todas menos a voz*, *só baixo*…); as caixas só valem com *marcar abaixo*.
 

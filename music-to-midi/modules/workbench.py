@@ -32,6 +32,8 @@ into MP3, after everything else, to free Drive space. Every step reads an MP3 st
 
 The package for Claude (``pack``) is a zip on the Colab disk, not on Drive: it only holds copies.
 
+``zip_project`` zips the whole project folder the same way, for the browser to download.
+
 The whole song is always processed, so the MIDIs line up with the song's audio
 (the bake-off works on excerpts, which the assembly can't place in the song).
 """
@@ -884,6 +886,26 @@ def pack(p: Project, kbps: int = 128) -> Path:
     print(f"📦 {out.name}: {out.stat().st_size / 1e6:.1f} MB (só no disco do Colab, nada foi para o Drive)")
     if missing:
         print("   Faltou: " + ", ".join(missing) + ".")
+    return out
+
+
+def zip_project(p: Project) -> Path:
+    """Zip everything in the project folder as it is on Drive. The zip stays on the Colab disk."""
+    files = [f for f in sorted(p.root.rglob("*")) if f.is_file() and f.suffix != ".parte"]
+    size = sum(f.stat().st_size for f in files)
+    out = p.work / f"{p.name}__projeto.zip"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.unlink(missing_ok=True)
+    free = shutil.disk_usage(out.parent).free
+    if free < size * 1.05:
+        raise RuntimeError(f"o projeto tem {size / 1e6:.0f} MB e só há {free / 1e6:.0f} MB livres no disco do Colab")
+    done = _timed(f"zipando {len(files)} arquivos ({size / 1e6:.0f} MB)")
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in files:   # FLAC and MP3 are already compressed: deflating them only takes time
+            z.write(f, Path(p.name) / f.relative_to(p.root),
+                    compress_type=zipfile.ZIP_STORED if f.suffix in (".flac", ".mp3") else None)
+    done()
+    print(f"📦 {out.name}: {out.stat().st_size / 1e6:.0f} MB (só no disco do Colab, nada foi para o Drive)")
     return out
 
 
