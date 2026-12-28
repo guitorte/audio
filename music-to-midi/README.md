@@ -111,17 +111,21 @@ Para cada stem (e para o MIDI consolidado), o pipeline grava em `analysis/`:
 O roteamento de engine e os presets por instrumento vêm do projeto irmão
 [`stem-to-midi`](../stem-to-midi/) (mesmo dispatcher e `STEM_PRESETS`).
 
-## Song Workbench: separar, transcrever e exportar sob medida
+## Song Workbench v1.1: separar, transcrever e exportar sob medida
 
-[Abrir no Colab](https://colab.research.google.com/github/guitorte/audio/blob/main/music-to-midi/notebooks/Song_Workbench.ipynb) · `notebooks/Song_Workbench.ipynb` + `modules/workbench.py`
+[Abrir no Colab](https://colab.research.google.com/github/guitorte/audio/blob/main/music-to-midi/notebooks/Song_Workbench_v1.1.ipynb) · `notebooks/Song_Workbench_v1.1.ipynb` + `modules/workbench.py`
 
-Uma música, uma pasta de projeto, três listas de marcar. Junta o que antes pedia o bake-off, o Vocal Lab e a montagem REMI numa mesma sessão:
+Uma música, uma pasta de projeto, da separação ao pacote final. Junta o que antes pedia o bake-off, o Vocal Lab e a montagem REMI numa mesma sessão:
 
 | Célula | Marque | Engines |
 |---|---|---|
 | 4 · Separar | voz + instrumental · instrumentos · voz principal × backing · remover reverb · remover ruído | Mel-RoFormer Big Beta 5e ou BS-RoFormer (voz), Mel-RoFormer Karaoke, de-reverb anvuew, denoise aufr33, BS-RoFormer SW ou htdemucs_6s (instrumentos) |
-| 5 · Transcrever | voz, baixo, guitarra, piano, bateria, outros (qualquer combinação) | GAME (voz), Basic Pitch, ADT_STR ou ADTOF |
-| 6 · Exportar | — | `remi`: MIDI montado + MIDI-TEXT v2 inteiro, instrumental e por parte |
+| 5 · Transcrever | voz, baixo, guitarra, piano, bateria, outros (qualquer combinação) | GAME + fusão (voz), Basic Pitch, ADT_STR ou ADTOF |
+| 6 · Ritmo | compasso e onde cai o "um", com prévia de metrônomo | `rhythm` |
+| 7 · Letra | colar a letra (opcional) | — |
+| 8 · Exportar | MP3 do MIDI sobre o ritmo (opcional) | `remi`: MIDI montado + MIDI-TEXT v2 inteiro, instrumental e por parte |
+| 9 · Pacote | — | um zip pequeno para uma sessão do Claude, baixado para o computador |
+| 10 · Liberar espaço | o que fica sem perda; o resto vira MP3 (320, 192 ou 128 kbps) | ffmpeg |
 
 Cada lista tem um **atalho** no topo (*todas*, *todas menos a voz*, *só baixo*…); as caixas só valem com *marcar abaixo*.
 
@@ -130,6 +134,11 @@ Cada lista tem um **atalho** no topo (*todas*, *todas menos a voz*, *só baixo*�
 - **Voz e instrumental somam a música** (o instrumental é o resíduo `mix − voz`); o backing é `voz − voz principal`.
 - **A voz para MIDI** é, por padrão, a mais limpa que existir: sem reverb e sem ruído, e a voz principal antes da voz inteira.
 - **MIDIs afinados e no tempo da música:** a exportação tira o *pitch bend* de +1/3 de semitom do Basic Pitch e grava um tempo por compasso, tirado dos tempos detectados no áudio, então as barras de compasso da DAW caem nos tempos fortes da música (com um tempo fixo, numa banda de verdade, a grade escorrega quase um segundo até o fim). Há um `.mid` para a música inteira, para o instrumental e para cada parte.
+- **Compasso e "um" (célula 6):** o automático só decide entre 4/4 e 3/4 e avisa quando não tem certeza; ouça a prévia e corrija. Os MIDIs, os acordes por compasso e o texto seguem essa escolha. Sem a célula 6, vale 4/4 a partir da primeira batida.
+- **Fusão da voz:** os cortes de sílaba do GAME, com a altura e a força medidas de novo na gravação. Um `.csv` lista cada nota e o motivo de cada dúvida, e a exportação ganha `<música>__vocals_expressivo.mid`, com deslizes e vibrato.
+- **MP3 do MIDI com o ritmo (célula 8):** a melodia, ou todas as partes, sobre a bateria transcrita; sem bateria, sobre uma marcação leve nas batidas da célula 6.
+- **Espaço no Drive:** o que pesa são os stems em FLAC. Altura medida, ritmo, letra e fusão somam menos de 1 MB por música. O pacote e o MP3 são montados no disco do Colab e baixados, sem passar pelo Drive. A célula 9 mostra quanto cada arquivo ocupa.
+- **Liberar espaço (célula 10, opcional):** escolha os stems que ficam em FLAC ou WAV e converta o resto em MP3, nesta música ou em todas. Primeiro mostra uma prévia; só converte com `CONFIRMAR`, e cada original só é apagado depois que a cópia foi conferida. Da voz, fica sem perda só a versão mais limpa. As outras células leem os stems em MP3 normalmente. Não tem volta sem separar de novo, e o espaço só é liberado ao esvaziar a lixeira do Drive.
 - **Sempre a música inteira**, para os MIDIs baterem com o áudio. Para testar engines num trecho, use o bake-off.
 
 ## Comparar engines (bake-off)
