@@ -111,9 +111,9 @@ Para cada stem (e para o MIDI consolidado), o pipeline grava em `analysis/`:
 O roteamento de engine e os presets por instrumento vêm do projeto irmão
 [`stem-to-midi`](../stem-to-midi/) (mesmo dispatcher e `STEM_PRESETS`).
 
-## Song Workbench: separar, transcrever e exportar sob medida
+## Song Workbench v1.1: separar, transcrever e exportar sob medida
 
-[Abrir no Colab](https://colab.research.google.com/github/guitorte/audio/blob/main/music-to-midi/notebooks/Song_Workbench.ipynb) · `notebooks/Song_Workbench.ipynb` + `modules/workbench.py`
+[Abrir no Colab](https://colab.research.google.com/github/guitorte/audio/blob/main/music-to-midi/notebooks/Song_Workbench_v1.1.ipynb) · `notebooks/Song_Workbench_v1.1.ipynb` + `modules/workbench.py`
 
 Uma música, uma pasta de projeto, da separação ao pacote final. Junta o que antes pedia o bake-off, o Vocal Lab e a montagem REMI numa mesma sessão:
 
@@ -125,6 +125,7 @@ Uma música, uma pasta de projeto, da separação ao pacote final. Junta o que a
 | 7 · Letra | colar a letra (opcional) | — |
 | 8 · Exportar | MP3 do MIDI sobre o ritmo (opcional) | `remi`: MIDI montado + MIDI-TEXT v2 inteiro, instrumental e por parte |
 | 9 · Pacote | — | um zip pequeno para uma sessão do Claude, baixado para o computador |
+| 10 · Liberar espaço | o que fica sem perda; o resto vira MP3 (320, 192 ou 128 kbps) | ffmpeg |
 
 Cada lista tem um **atalho** no topo (*todas*, *todas menos a voz*, *só baixo*…); as caixas só valem com *marcar abaixo*.
 
@@ -137,6 +138,7 @@ Cada lista tem um **atalho** no topo (*todas*, *todas menos a voz*, *só baixo*�
 - **Fusão da voz:** os cortes de sílaba do GAME, com a altura e a força medidas de novo na gravação. Um `.csv` lista cada nota e o motivo de cada dúvida, e a exportação ganha `<música>__vocals_expressivo.mid`, com deslizes e vibrato.
 - **MP3 do MIDI com o ritmo (célula 8):** a melodia, ou todas as partes, sobre a bateria transcrita; sem bateria, sobre uma marcação leve nas batidas da célula 6.
 - **Espaço no Drive:** o que pesa são os stems em FLAC. Altura medida, ritmo, letra e fusão somam menos de 1 MB por música. O pacote e o MP3 são montados no disco do Colab e baixados, sem passar pelo Drive. A célula 9 mostra quanto cada arquivo ocupa.
+- **Liberar espaço (célula 10, opcional):** escolha os stems que ficam em FLAC ou WAV e converta o resto em MP3, nesta música ou em todas. Primeiro mostra uma prévia; só converte com `CONFIRMAR`, e cada original só é apagado depois que a cópia foi conferida. Da voz, fica sem perda só a versão mais limpa. As outras células leem os stems em MP3 normalmente. Não tem volta sem separar de novo, e o espaço só é liberado ao esvaziar a lixeira do Drive.
 - **Sempre a música inteira**, para os MIDIs baterem com o áudio. Para testar engines num trecho, use o bake-off.
 
 ## Comparar engines (bake-off)
