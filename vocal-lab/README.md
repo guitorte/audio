@@ -2,7 +2,7 @@
 
 A Colab workbench for one vocal: pull it out of a song, split lead from backing, remove room reverb and noise, rebuild missing highs, turn the melody into MIDI, and cut it into phrases.
 
-[Open the notebook in Colab](https://colab.research.google.com/github/guitorte/audio/blob/claude/workbench-pacote-ritmo/vocal-lab/Vocal_Stem_Lab.ipynb)
+[Open the notebook in Colab](https://colab.research.google.com/github/guitorte/audio/blob/main/vocal-lab/Vocal_Stem_Lab.ipynb)
 
 It is a rebuild of the earlier "Vocal Stem Lab v2.0" notebook. The idea is the same (one active file, a router between stages, everything mirrored to `MyDrive/audio/outputs/<project>/`). The logic now lives in `vocal_lab.py`, and several engines were replaced.
 
